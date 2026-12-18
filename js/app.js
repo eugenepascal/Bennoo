@@ -2069,11 +2069,14 @@ async function budgetPanel(ctx, view) {
   const previous = (await orga.getSummary(fid, eid)).budget;
   await orga.saveSummary(fid, eid, "budget", totals, previous).catch((err) => console.warn(err));
 
-  const current = view === "contributions" ? "contributions" : "depenses";
-  const tabs = subTabs([[`${base}/budget`, "Dépenses", "depenses"], [`${base}/budget/contributions`, "Contributions", "contributions"]], current);
+  const current = view === "contributions" ? "contributions" : view === "prestataires" ? "prestataires" : "depenses";
+  const tabs = subTabs([[`${base}/budget`, "Dépenses", "depenses"], [`${base}/budget/contributions`, "Contributions", "contributions"],
+    [`${base}/budget/prestataires`, "Prestataires", "prestataires"]], current);
   let body;
   if (current === "contributions") {
     body = await contributionsList(ctx, contributions);
+  } else if (current === "prestataires") {
+    body = await vendorsPanel(ctx);
   } else {
     const byCat = {};
     for (const x of expenses) byCat[x.category] = (byCat[x.category] ?? 0) + x.amount;
@@ -2589,6 +2592,7 @@ async function eventScreen(fid, eid, tab, sub, extra) {
   else if (tab === "taches") body = await tasksPanel(ctx, sub);
   else if (tab === "tache" && sub) body = await taskDetail(ctx, sub, participants);
   else if (tab === "budget" && sub === "depense" && ctx.isManager) body = expenseForm(ctx, extra ? await orga.getExpense(fid, eid, extra) : null);
+  else if (tab === "budget" && sub === "prestataire" && ctx.isManager) body = vendorForm(ctx, extra ? await vendors.get(fid, eid, extra) : null);
   else if (tab === "budget" && sub === "contribuer") body = contributionForm(ctx, null);
   else if (tab === "budget" && sub === "contribution" && extra) {
     const mine = (await orga.listMyContributions(fid, eid)).find((c) => c.id === extra);
@@ -2612,6 +2616,152 @@ async function eventScreen(fid, eid, tab, sub, extra) {
     tabs, body,
   );
   return { node, title: event.title, nav: "home" };
+}
+
+/* ---------- Prestataires (18/12/2026) : carnet de l'événement et comparaison des devis ----------
+   Besoin : l'organisateur contacte plusieurs traiteurs, salles, photographes… et doit comparer leurs
+   devis avant de choisir. Le carnet est réservé à l'organisateur et au trésorier (prix négociés,
+   coordonnées de professionnels). Retenir un prestataire crée la dépense correspondante (à payer).
+     events/{eid}/vendors/{vid}  name, category, phone, email, quote, status, notes, expenseId, createdBy, dates */
+const VENDOR_STATUS = { contacted: "Contacté", quote: "Devis reçu", chosen: "Retenu", declined: "Écarté" };
+const VENDOR_CHIP = { contacted: "chip-violet", quote: "chip-gold", chosen: "chip-green", declined: "chip-muted" };
+
+const vendors = (() => {
+  const ref = (fid, eid) => db.collection("families").doc(fid).collection("events").doc(eid).collection("vendors");
+  const payload = (v) => ({ name: v.name, category: v.category, phone: v.phone || null, email: v.email || null,
+    quote: v.quote ?? null, status: v.status, notes: v.notes || null });
+  const toVendor = (d) => ({ id: d.id, ...d.data() });
+  async function list(fid, eid) {
+    const s = await ref(fid, eid).get();
+    return s.docs.map(toVendor).sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  }
+  async function get(fid, eid, vid) {
+    const d = await ref(fid, eid).doc(vid).get();
+    return d.exists ? toVendor(d) : null;
+  }
+  const create = (fid, eid, v) => ref(fid, eid).add({ ...payload(v), expenseId: null, createdBy: auth.currentUser.uid,
+    createdAt: firebase.firestore.FieldValue.serverTimestamp(), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+  const update = (fid, eid, vid, v) => ref(fid, eid).doc(vid).update({ ...payload(v), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+  const remove = (fid, eid, vid) => ref(fid, eid).doc(vid).delete();
+  /** Retenir : en un seul lot, le prestataire passe « Retenu » et la dépense « à payer » est créée. */
+  async function choose(fid, eid, v) {
+    const evRef = db.collection("families").doc(fid).collection("events").doc(eid);
+    const xRef = evRef.collection("expenses").doc();
+    const now = firebase.firestore.FieldValue.serverTimestamp();
+    const batch = db.batch();
+    batch.set(xRef, { label: `${EXPENSE_CATEGORIES[v.category][0]} : ${v.name}`.slice(0, 120), category: v.category, amount: v.quote,
+      supplier: v.name.slice(0, 120), spentAt: null, status: "pending", createdBy: auth.currentUser.uid, createdAt: now, updatedAt: now });
+    batch.update(ref(fid, eid).doc(v.id), { status: "chosen", expenseId: xRef.id, updatedAt: now });
+    await batch.commit();
+    return xRef.id;
+  }
+  return { list, get, create, update, remove, choose };
+})();
+
+async function vendorsPanel(ctx) {
+  const { fid, eid, event, base } = ctx;
+  let all;
+  try { all = await vendors.list(fid, eid); }
+  catch (err) { console.error(err); return h("div", { class: "form" }, alertBox(errMsg(err))); }
+  const byCat = {};
+  for (const v of all) (byCat[v.category] ??= []).push(v);
+  const cats = Object.keys(EXPENSE_CATEGORIES).filter((c) => byCat[c]);
+
+  const group = (c) => {
+    const items = byCat[c];
+    const quotes = items.filter((v) => v.quote && v.status !== "declined").map((v) => v.quote);
+    const best = quotes.length > 1 ? Math.min(...quotes) : null;
+    const chosen = items.find((v) => v.status === "chosen");
+    return h("section", { class: "card vendor-group" },
+      h("div", { class: "section-head" },
+        h("h2", { class: "vendor-cat" }, h("span", { class: "cat-ico", "aria-hidden": "true" }, icon(EXPENSE_CATEGORIES[c][1])), EXPENSE_CATEGORIES[c][0]),
+        h("span", { class: "muted small" }, chosen ? `Retenu : ${chosen.name}` : quotes.length > 1 ? `${quotes.length} devis à comparer` : plural(items.length, "prestataire"))),
+      h("ul", { class: "list" }, items
+        .sort((a, b) => (a.status === "declined") - (b.status === "declined") || (a.quote ?? Infinity) - (b.quote ?? Infinity))
+        .map((v) => h("li", {}, h("a", { href: `${base}/budget/prestataire/${enc(v.id)}`, class: `item vendor${v.status === "declined" ? " is-declined" : ""}` },
+          h("span", { class: "grow" },
+            h("span", { class: "title" }, v.name, best && v.quote === best && !chosen ? h("span", { class: "chip chip-green best-quote" }, "Moins cher") : null),
+            h("span", { class: "sub" }, [v.phone, v.notes].filter(Boolean).join(" · ") || "—")),
+          h("span", { class: "amount" }, h("strong", {}, v.quote ? formatAmount(v.quote, event.currency) : "Pas de devis"), chip(VENDOR_CHIP[v.status], VENDOR_STATUS[v.status])))))));
+  };
+
+  return h("div", { class: "form" },
+    h("p", { class: "muted small" }, "Notez les prestataires contactés et leurs devis, catégorie par catégorie, pour les comparer. Quand vous en retenez un, Bennoo crée la dépense « à payer » correspondante. Ce carnet n'est visible que par l'organisateur et le trésorier."),
+    cats.length ? h("div", { class: "vendor-groups" }, cats.map(group)) : h("div", { class: "card empty" }, h("span", { class: "big-ico", "aria-hidden": "true" }, icon("list")),
+      h("strong", {}, "Aucun prestataire pour l'instant."),
+      h("span", {}, "Ajoutez le traiteur, la salle ou le photographe que vous avez contactés, avec le montant de leur devis.")),
+    h("a", { href: `${base}/budget/prestataire`, class: "btn btn-primary btn-block" }, "+ Ajouter un prestataire"));
+}
+
+function vendorForm(ctx, v) {
+  const { fid, eid, event, base } = ctx;
+  const back = `${base}/budget/prestataires`;
+  const form = h("form", { class: "card form", novalidate: true },
+    field("Nom du prestataire", { name: "name", class: "input", required: true, maxlength: 120, value: v?.name ?? "", placeholder: "Ex. Traiteur Chez Awa" }),
+    h("div", { class: "row-2" },
+      field("Catégorie", { name: "category", tag: "select", class: "input", options: Object.entries(EXPENSE_CATEGORIES).map(([k, [l]]) => [k, l]) }),
+      field("Où en êtes-vous ?", { name: "status", tag: "select", class: "input", options: Object.entries(VENDOR_STATUS).filter(([k]) => k !== "chosen" || v?.status === "chosen") })),
+    field(`Montant du devis (${CURRENCIES[event.currency]}, facultatif)`, { name: "quote", class: "input", inputmode: "decimal", value: amountInput(v?.quote, event.currency), placeholder: "Ex. 1 500 000" }),
+    h("div", { class: "row-2" },
+      field("Téléphone (facultatif)", { name: "phone", type: "tel", class: "input", value: v?.phone ?? "", placeholder: "+221 77 123 45 67" }),
+      field("E-mail (facultatif)", { name: "email", type: "email", class: "input", maxlength: 120, value: v?.email ?? "" })),
+    field("Notes (facultatif)", { name: "notes", tag: "textarea", class: "input", rows: 3, maxlength: 500, placeholder: "Ex. Menu pour 250 personnes, boissons comprises, acompte de 30 %" }),
+    h("button", { type: "submit", class: "btn btn-primary btn-block" }, v ? "Enregistrer" : "Ajouter le prestataire"));
+  form.elements.category.value = v?.category ?? "CATERING";
+  form.elements.status.value = v?.status ?? "contacted";
+  form.querySelector("[name=notes]").value = v?.notes ?? "";
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showFormError(form, null);
+    const val = values(form);
+    await withBusy(form.querySelector("button[type=submit]"), async () => {
+      try {
+        const name = val.name.replace(/\s+/g, " ").trim();
+        if (!name) throw new Error("Le nom du prestataire est obligatoire.");
+        const email = val.email.trim();
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Adresse e-mail invalide.");
+        const quote = parseAmount(val.quote, event.currency);
+        const payload = { name, category: val.category, status: val.status, quote: quote || null,
+          phone: normalizePhone(val.phone), email: email || null, notes: form.querySelector("[name=notes]").value.trim() || null };
+        if (v) await vendors.update(fid, eid, v.id, payload); else await vendors.create(fid, eid, payload);
+        toast(v ? "Prestataire enregistré" : "Prestataire ajouté");
+        location.hash = back;
+      } catch (err) { showFormError(form, errMsg(err)); }
+    });
+  });
+
+  const parts = [subHeader(v ? v.name : "Ajouter un prestataire", back)];
+  if (v) {
+    const contact = h("div", { class: "row-actions" },
+      v.phone ? h("a", { class: "btn btn-sm", href: `tel:${v.phone}` }, icon("sms"), "Appeler") : null,
+      v.phone ? h("a", { class: "btn btn-sm btn-whatsapp", href: `https://wa.me/${v.phone.replace("+", "")}`, target: "_blank", rel: "noopener" }, icon("whatsapp"), "WhatsApp") : null,
+      v.email ? h("a", { class: "btn btn-sm", href: `mailto:${v.email}` }, icon("mail"), "E-mail") : null);
+    if (v.phone || v.email) parts.push(contact);
+    if (v.status === "chosen") {
+      parts.push(h("div", { class: "card vendor-chosen" }, h("strong", {}, "Prestataire retenu"),
+        h("p", { class: "muted small" }, v.expenseId ? "La dépense correspondante a été créée dans l'onglet Dépenses (à payer)." : ""),
+        v.expenseId ? h("a", { class: "btn btn-sm", href: `${base}/budget/depense/${enc(v.expenseId)}` }, "Voir la dépense") : null));
+    } else if (v.quote) {
+      const pick = h("button", { type: "button", class: "btn btn-primary btn-block" }, `Retenir ce prestataire (${formatAmount(v.quote, event.currency)})`);
+      pick.addEventListener("click", () => withBusy(pick, async () => {
+        if (!confirm(`Retenir « ${v.name} » ? Une dépense « à payer » de ${formatAmount(v.quote, event.currency)} sera créée.`)) return;
+        try { await vendors.choose(fid, eid, v); toast("Prestataire retenu : dépense créée"); location.hash = back; } catch (err) { toast(errMsg(err)); }
+      }));
+      parts.push(h("div", { class: "card form" }, h("p", { class: "muted small" }, "Votre choix est fait ? Retenez ce prestataire : Bennoo crée la dépense correspondante, à payer, dans le budget."), pick));
+    } else {
+      parts.push(h("p", { class: "muted small" }, "Ajoutez le montant du devis pour pouvoir comparer et retenir ce prestataire."));
+    }
+  }
+  parts.push(form);
+  if (v) {
+    const del = h("button", { type: "button", class: "btn btn-block danger-btn" }, "Supprimer ce prestataire");
+    del.addEventListener("click", () => withBusy(del, async () => {
+      if (!confirm(`Supprimer « ${v.name} » du carnet ?${v.expenseId ? " La dépense déjà créée reste dans le budget." : ""}`)) return;
+      try { await vendors.remove(fid, eid, v.id); toast("Prestataire supprimé"); location.hash = back; } catch (err) { toast(errMsg(err)); }
+    }));
+    parts.push(del);
+  }
+  return h("div", { class: "form" }, parts);
 }
 
 /* ---------- Souvenirs (06/11/2026) : album photos et livre d'or de l'événement, messages de la famille ----------
@@ -3403,6 +3553,12 @@ const HELP = {
   "family-messages": ["Les messages de la famille", [
     "Un fil de messages visible de tous les membres de la famille : nouvelles, annonces, remerciements, rappels d'une date.",
     "Chacun peut supprimer ses propres messages ; un administrateur peut supprimer n'importe quel message."]],
+  vendors: ["Les prestataires", [
+    "Le carnet des prestataires contactés pour l'événement (traiteur, salle, photographe, décoration…), rangés par catégorie avec le montant de leur devis. Le moins cher de chaque catégorie est signalé.",
+    "Quand vous retenez un prestataire, Bennoo crée la dépense correspondante, à payer, dans l'onglet Dépenses. Ce carnet n'est visible que par l'organisateur et le trésorier."]],
+  vendor: ["Un prestataire", [
+    "Son nom, sa catégorie, le montant de son devis, ses coordonnées et vos notes (ce que comprend le devis, l'acompte demandé…). Les boutons Appeler, WhatsApp et E-mail ouvrent directement la conversation.",
+    "« Retenir ce prestataire » le marque comme choisi et ajoute la dépense au budget. Supprimer un prestataire ne supprime pas la dépense déjà créée."]],
   album: ["L'album photos", [
     "Les photos de l'événement, partagées par tous les participants : préparatifs, cérémonie, fête. Touchez une photo pour l'agrandir ou la télécharger.",
     "Les photos sont réduites avant l'envoi pour rester légères (pas besoin de bon réseau). Chacun peut retirer les siennes ; l'organisateur peut retirer toutes les photos."]],
@@ -3430,7 +3586,7 @@ function helpKeyFor(path) {
     if (!t) return "overview";
     if (t === "taches") return sub === "calendrier" ? "calendar" : sub === "kanban" ? "kanban" : sub === "etapes" ? "roadmap" : sub === "nouvelle" ? "task-new" : "tasks";
     if (t === "tache") return "task";
-    if (t === "budget") return sub === "contributions" ? "budget-contributions" : sub === "depense" ? "expense" : ["contribuer", "contribution"].includes(sub) ? "contribution" : sub === "don-recu" ? "gift" : "budget-expenses";
+    if (t === "budget") return sub === "contributions" ? "budget-contributions" : sub === "prestataires" ? "vendors" : sub === "prestataire" ? "vendor" : sub === "depense" ? "expense" : ["contribuer", "contribution"].includes(sub) ? "contribution" : sub === "don-recu" ? "gift" : "budget-expenses";
     if (t === "invites") return sub === "carton" ? "card" : sub === "partager" ? "share" : "guests";
     if (t === "participants") return "participants";
     if (t === "souvenirs") return sub === "messages" ? "event-messages" : sub === "photo" ? null : "album";

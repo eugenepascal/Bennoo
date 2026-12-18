@@ -67,6 +67,7 @@ Aucune donnée d'exemple n'est présentée comme réelle : tout ce qui s'affiche
 | Détail / création d'une tâche | Statut (À faire, En cours, Terminée), échéance, responsable, description ; modification et suppression par l'organisateur | Planche 4 — « Détail d'une tâche » |
 | Budget | Budget global, part financée, contributions confirmées et en attente, dépenses engagées et payées, reste à financer ; répartition par catégorie | Écrans principaux — 10, planche 4 |
 | Dépenses | Filtres Toutes / Payées / À payer ; ajout, modification, suppression (montant, catégorie, fournisseur, date, statut) | Planche 3 — 3 |
+| Prestataires | Carnet par catégorie (organisateur et trésorier) : devis, coordonnées, statut, le moins cher signalé ; appel / WhatsApp / e-mail ; « Retenir » crée la dépense à payer. **Codé le 18/12/2026, à essayer** (règles à publier) | — |
 | Contributions | Filtres Promises / Déclarées / Confirmées ; déclaration par chacun, anonyme ou non ; confirmation par le trésorier ; don reçu d'un proche sans compte | Planche 3 — 4 |
 | Invités | Foyers, nombre de places, téléphone ; lien personnel par WhatsApp ou copie ; réponses et compteurs | Écrans principaux — 11 |
 | Carton d'invitation | Qui invite, message ; aperçu violet et doré tel que l'invité le voit | Écrans principaux — 11 « Aperçu » |
@@ -315,6 +316,11 @@ par **Firebase Authentication**, sans règle à écrire.
 - Lues et gérées **uniquement par l'organisateur et le trésorier**. Montant entier strictement positif,
   catégorie et statut dans les listes prévues.
 
+**Prestataires (`vendors`, ajouté le 18/12/2026)**
+- Lus et gérés **uniquement par l'organisateur et le trésorier**. Nom, catégorie, devis, téléphone,
+  e-mail, notes, statut (contacté, devis reçu, retenu, écarté). « Retenir » crée la dépense à payer
+  dans le même lot. Détail : [docs/regles-firestore.md](docs/regles-firestore.md), 6.9 bis.
+
 **Contributions (`contributions`)**
 - Lues par l'organisateur et le trésorier ; chacun lit **les siennes**.
 - Un participant déclare pour lui-même (« promise » ou « déclarée », jamais « confirmée »), sous son
@@ -390,7 +396,7 @@ par **Firebase Authentication**, sans règle à écrire.
 carte, via un prestataire agréé) · notifications automatiques (push, email, WhatsApp) · Diaspora Mode
 (voyage, hébergement, accueil des proches) · plan de table · documents partagés · Family Passport et
 arbre familial · Bennoo Copilot (assistant IA) · Yond Live (jour J, programme, carte, gamification) ·
-wolof complet relu par des locuteurs natifs · Bennoo Pro (prestataires et devis).
+wolof complet relu par des locuteurs natifs · Bennoo Pro (annuaire public de prestataires, avis, réservation ; le carnet de prestataires de l'événement existe déjà).
 
 ---
 

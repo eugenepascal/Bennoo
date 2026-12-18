@@ -840,3 +840,12 @@ html[lang="en"] .inv-message { quotes: "\201C" "\201D"; }
 }
 /* Tablette (600 à 899 px) : toute la largeur aussi, plutôt qu'une colonne de 520 px */
 @media (min-width: 600px) and (max-width: 899px) { .screen { max-width: none; padding-left: 28px; padding-right: 28px; } }
+
+/* ═══ Prestataires (18/12/2026) ═══ */
+.chip-muted { background: #f1f0f5; color: var(--muted); }
+.vendor-cat { display: flex; align-items: center; gap: 10px; }
+.vendor-group .list { margin-top: 4px; }
+.item.vendor.is-declined .title, .item.vendor.is-declined .amount strong { color: var(--muted); text-decoration: line-through; }
+.best-quote { margin-left: 8px; font-size: .7rem; vertical-align: middle; }
+.vendor-chosen { border-left: 4px solid var(--green); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+@media (min-width: 1200px) { .with-nav .vendor-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; } }

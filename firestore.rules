@@ -276,6 +276,31 @@ service cloud.firestore {
           allow delete: if verified() && isManager(fid, eid);
         }
 
+        // ─── Prestataires (18/12/2026) ─────────────────────────────────────
+        // Carnet des prestataires contactés et de leurs devis : organisateur et trésorier
+        // seulement (prix négociés, coordonnées de professionnels). « Retenir » crée la dépense
+        // dans le même lot et enregistre son id dans expenseId.
+        match /vendors/{vid} {
+          function validVendor() {
+            return data().keys().hasOnly(['name', 'category', 'phone', 'email', 'quote', 'status', 'notes', 'expenseId', 'createdBy', 'createdAt', 'updatedAt'])
+              && text(data().name, 1, 120)
+              && data().category in ['VENUE', 'CATERING', 'DECOR', 'OUTFITS', 'PHOTO', 'MUSIC', 'TRANSPORT', 'GIFTS', 'OTHER']
+              && (data().phone == null || (data().phone is string && data().phone.matches('^\\+[1-9][0-9]{6,14}$')))
+              && optText(data().email, 120)
+              && (data().quote == null || money(data().quote))
+              && data().status in ['contacted', 'quote', 'chosen', 'declined']
+              && optText(data().notes, 500)
+              && (data().expenseId == null || text(data().expenseId, 1, 64))
+              && data().updatedAt == request.time;
+          }
+          allow read: if verified() && isManager(fid, eid);
+          allow create: if verified() && isManager(fid, eid) && validVendor()
+            && data().createdBy == me() && data().createdAt == request.time;
+          allow update: if verified() && isManager(fid, eid) && validVendor()
+            && data().createdBy == resource.data.createdBy && data().createdAt == resource.data.createdAt;
+          allow delete: if verified() && isManager(fid, eid);
+        }
+
         // ─── Contributions ─────────────────────────────────────────────────
         // Pas de paiement dans l'application : on déclare, le trésorier confirme.
         // Anonymat : displayName est vide ; l'identité est dans private/identity, lisible

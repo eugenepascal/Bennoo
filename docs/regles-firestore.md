@@ -248,6 +248,21 @@ contribution (voir 6.10) soit bien la sienne.
 - **Validation** : libellé 1–120, catégorie parmi 9, montant > 0, fournisseur ≤ 120,
   statut `pending` (à payer) ou `paid`.
 
+### 6.9 bis Prestataires — `…/events/{eid}/vendors/{vid}` (ajouté le 18/12/2026)
+
+Carnet des prestataires contactés (traiteur, salle, photographe…) et de leurs devis.
+
+- **Tout (lecture, création, modification, suppression)** : organisateur et trésorier seulement,
+  comme les dépenses : les prix négociés et les coordonnées des professionnels ne regardent pas
+  les simples membres.
+- **Validation** : nom 1–120, catégorie parmi les 9 des dépenses, téléphone au format
+  international (`+221…`) ou vide, e-mail ≤ 120, devis > 0 ou vide, statut `contacted`,
+  `quote`, `chosen` ou `declined`, notes ≤ 500, `expenseId` (id de la dépense créée) ou vide.
+- **« Retenir ce prestataire »** : un seul lot (batch) crée la dépense `pending` et passe le
+  prestataire à `chosen` avec `expenseId`. Les deux écritures passent par leurs règles
+  respectives ; si l'une est refusée, aucune n'est faite.
+- Supprimer un prestataire ne supprime pas la dépense déjà créée.
+
 ### 6.10 Contributions — `…/events/{eid}/contributions/{cid}`
 
 C'est la partie la plus délicate, à cause de **l'anonymat** et de la règle « **pas de paiement
