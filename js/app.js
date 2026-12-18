@@ -2042,19 +2042,23 @@ function budgetCard(event, totals, showDetail, origins = null) {
       return h("li", {}, dot, h("span", { class: "grow" }, label), h("strong", {}, formatAmount(origins[k], cur)), h("span", { class: "muted" }, share(origins[k])));
     }), budget ? h("li", {}, h("span", { class: "odot rest", "aria-hidden": "true" }), h("span", { class: "grow" }, "Reste à financer"), h("strong", {}, formatAmount(toFinance, cur)), h("span", { class: "muted" }, share(toFinance))) : null)
     : null;
-  return h("section", { class: "card form" },
+  // Deux blocs : l'anneau et la provenance des fonds, puis les montants (côte à côte sur ordinateur).
+  return h("section", { class: "card form budget-card" },
     h("h2", {}, "Budget global"),
+    h("div", { class: "budget-split" },
+    h("div", { class: "budget-visual form" },
     budget ? donut(pct(totals.confirmed, budget), kpiAmount(totals.confirmed, cur), `/ ${kpiAmount(budget, cur)}`,
       origins ? Object.entries(ORIGINS).filter(([k]) => origins[k]).map(([k, [, color]]) => [color, (origins[k] / budget) * 100]) : null)
       : h("p", { class: "muted small" }, "Budget non défini : l'organisateur peut le fixer dans « Modifier »."),
     budget ? h("p", { class: "muted small center" }, `${pct(totals.confirmed, budget)} % financé par les contributions confirmées`) : null,
-    originLines,
+    originLines),
+    h("div", { class: "budget-figures" },
     line("Contributions confirmées", totals.confirmed, "ok"),
     line("Contributions en attente", totals.pending),
     showDetail ? line("Dépenses engagées", totals.spent) : null,
     showDetail ? line("Dont payées", totals.paid) : null,
     budget ? line("Reste à financer", toFinance, toFinance > 0 ? "warn" : "ok") : null,
-    totals.inkind ? h("p", { class: "muted small" }, `+ ${plural(totals.inkind, "don")} en nature confirmé${totals.inkind > 1 ? "s" : ""}`) : null);
+    totals.inkind ? h("p", { class: "muted small" }, `+ ${plural(totals.inkind, "don")} en nature confirmé${totals.inkind > 1 ? "s" : ""}`) : null)));
 }
 
 async function budgetPanel(ctx, view) {
