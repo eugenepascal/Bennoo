@@ -832,7 +832,7 @@ html[lang="en"] .inv-message { quotes: "\201C" "\201D"; }
   .with-nav .budget-split { grid-template-columns: minmax(280px, 420px) minmax(0, 1fr); gap: 32px; align-items: center; }
   .with-nav .budget-figures { border-left: 1px solid var(--line); padding-left: 32px; }
   /* Idées « Préparer… » : toute la largeur, en grille */
-  .with-nav .inspire-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); overflow: visible; }
+  .with-nav .inspire-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); overflow: visible; }
   .with-nav .inspire-card { height: 200px; }
   /* Boutons pleine largeur : une largeur raisonnable, centrés */
   .with-nav .screen .btn-block { max-width: 480px; margin-left: auto; margin-right: auto; }
