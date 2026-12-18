@@ -4145,7 +4145,10 @@ if (FIREBASE_READY) {
   applyPersistence();
   auth.getRedirectResult().catch((err) => { if (err.code !== "auth/no-auth-event") toast(errMsg(err)); });
   auth.onAuthStateChanged(async (u) => {
-    if (u && u.emailVerified) await ensureProfile(u); // comptes Google : email déjà vérifié par Google
+    // Comptes Google : email déjà vérifié par Google. On attend la création du profil au plus 4 s :
+    // si Firestore tarde à répondre juste après la connexion, l'appli ne doit pas rester bloquée
+    // sur l'écran de connexion alors que la personne est bien connectée (constaté le 18/12/2026).
+    if (u && u.emailVerified) await Promise.race([ensureProfile(u), new Promise((r) => setTimeout(r, 4000))]);
     currentUser = u; ready = true; route();
   });
 } else {
