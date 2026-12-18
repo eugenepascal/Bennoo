@@ -892,6 +892,8 @@ function header(title, backHref) {
    Jeu d'icônes au trait dessiné pour Bennoo (24 × 24, couleur du texte) : remplace les émojis de
    l'interface, qui changeaient d'aspect d'un téléphone à l'autre. Les émojis restent dans les textes. */
 const ICON_PATHS = {
+  store: ["M3 9l1.5-5h15L21 9", "M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3", "M5 12v8h14v-8", "M10 20v-5h4v5"],
+  shield: ["M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z", "M8.5 12l2.5 2.5 4.5-5"],
   book: ["M2.5 6c3-1.5 6-1.5 9.5 1 3.5-2.5 6.5-2.5 9.5-1v13c-3-1.5-6-1.5-9.5 1-3.5-2.5-6.5-2.5-9.5-1z", "M12 7v13"],
   user: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4 21c0-4 3.6-7 8-7s8 3 8 7"],
   users: ["M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z", "M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6", "M16 4.5a3 3 0 0 1 0 6", "M18 14.2c2.2.6 3.5 2.6 3.5 5.8"],
@@ -2592,7 +2594,12 @@ async function eventScreen(fid, eid, tab, sub, extra) {
   else if (tab === "taches") body = await tasksPanel(ctx, sub);
   else if (tab === "tache" && sub) body = await taskDetail(ctx, sub, participants);
   else if (tab === "budget" && sub === "depense" && ctx.isManager) body = expenseForm(ctx, extra ? await orga.getExpense(fid, eid, extra) : null);
-  else if (tab === "budget" && sub === "prestataire" && ctx.isManager) body = vendorForm(ctx, extra ? await vendors.get(fid, eid, extra) : null);
+  else if (tab === "budget" && sub === "prestataire" && ctx.isManager) {
+    const v = extra ? await vendors.get(fid, eid, extra) : null;
+    body = vendorForm(ctx, v, v?.requestId ? await pros.request(v.requestId).catch(() => null) : null);
+  }
+  else if (tab === "budget" && sub === "annuaire" && ctx.isManager) body = await directoryPanel(ctx, extra);
+  else if (tab === "budget" && sub === "pro" && extra && ctx.isManager) body = await proDetailPanel(ctx, extra);
   else if (tab === "budget" && sub === "contribuer") body = contributionForm(ctx, null);
   else if (tab === "budget" && sub === "contribution" && extra) {
     const mine = (await orga.listMyContributions(fid, eid)).find((c) => c.id === extra);
@@ -2639,7 +2646,7 @@ const vendors = (() => {
     const d = await ref(fid, eid).doc(vid).get();
     return d.exists ? toVendor(d) : null;
   }
-  const create = (fid, eid, v) => ref(fid, eid).add({ ...payload(v), expenseId: null, createdBy: auth.currentUser.uid,
+  const create = (fid, eid, v) => ref(fid, eid).add({ ...payload(v), expenseId: null, proId: null, requestId: null, createdBy: auth.currentUser.uid,
     createdAt: firebase.firestore.FieldValue.serverTimestamp(), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
   const update = (fid, eid, vid, v) => ref(fid, eid).doc(vid).update({ ...payload(v), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
   const remove = (fid, eid, vid) => ref(fid, eid).doc(vid).delete();
@@ -2661,7 +2668,7 @@ const vendors = (() => {
 async function vendorsPanel(ctx) {
   const { fid, eid, event, base } = ctx;
   let all;
-  try { all = await vendors.list(fid, eid); }
+  try { all = await vendors.list(fid, eid); await syncVendorRequests(fid, eid, all); }
   catch (err) { console.error(err); return h("div", { class: "form" }, alertBox(errMsg(err))); }
   const byCat = {};
   for (const v of all) (byCat[v.category] ??= []).push(v);
@@ -2680,7 +2687,8 @@ async function vendorsPanel(ctx) {
         .sort((a, b) => (a.status === "declined") - (b.status === "declined") || (a.quote ?? Infinity) - (b.quote ?? Infinity))
         .map((v) => h("li", {}, h("a", { href: `${base}/budget/prestataire/${enc(v.id)}`, class: `item vendor${v.status === "declined" ? " is-declined" : ""}` },
           h("span", { class: "grow" },
-            h("span", { class: "title" }, v.name, best && v.quote === best && !chosen ? h("span", { class: "chip chip-green best-quote" }, "Moins cher") : null),
+            h("span", { class: "title" }, v.name, best && v.quote === best && !chosen ? h("span", { class: "chip chip-green best-quote" }, "Moins cher") : null,
+              v.requestId && v.status === "contacted" ? h("span", { class: "chip chip-violet best-quote" }, "Devis demandé") : null),
             h("span", { class: "sub" }, [v.phone, v.notes].filter(Boolean).join(" · ") || "—")),
           h("span", { class: "amount" }, h("strong", {}, v.quote ? formatAmount(v.quote, event.currency) : "Pas de devis"), chip(VENDOR_CHIP[v.status], VENDOR_STATUS[v.status])))))));
   };
@@ -2690,10 +2698,11 @@ async function vendorsPanel(ctx) {
     cats.length ? h("div", { class: "vendor-groups" }, cats.map(group)) : h("div", { class: "card empty" }, h("span", { class: "big-ico", "aria-hidden": "true" }, icon("list")),
       h("strong", {}, "Aucun prestataire pour l'instant."),
       h("span", {}, "Ajoutez le traiteur, la salle ou le photographe que vous avez contactés, avec le montant de leur devis.")),
-    h("a", { href: `${base}/budget/prestataire`, class: "btn btn-primary btn-block" }, "+ Ajouter un prestataire"));
+    h("a", { href: `${base}/budget/annuaire`, class: "btn btn-primary btn-block" }, "Trouver un prestataire dans l'annuaire"),
+    h("a", { href: `${base}/budget/prestataire`, class: "btn btn-block" }, "+ Ajouter un prestataire à la main"));
 }
 
-function vendorForm(ctx, v) {
+function vendorForm(ctx, v, request = null) {
   const { fid, eid, event, base } = ctx;
   const back = `${base}/budget/prestataires`;
   const form = h("form", { class: "card form", novalidate: true },
@@ -2737,6 +2746,7 @@ function vendorForm(ctx, v) {
       v.phone ? h("a", { class: "btn btn-sm btn-whatsapp", href: `https://wa.me/${v.phone.replace("+", "")}`, target: "_blank", rel: "noopener" }, icon("whatsapp"), "WhatsApp") : null,
       v.email ? h("a", { class: "btn btn-sm", href: `mailto:${v.email}` }, icon("mail"), "E-mail") : null);
     if (v.phone || v.email) parts.push(contact);
+    if (request) parts.push(requestBox(v, request));
     if (v.status === "chosen") {
       parts.push(h("div", { class: "card vendor-chosen" }, h("strong", {}, "Prestataire retenu"),
         h("p", { class: "muted small" }, v.expenseId ? "La dépense correspondante a été créée dans l'onglet Dépenses (à payer)." : ""),
@@ -2762,6 +2772,343 @@ function vendorForm(ctx, v) {
     parts.push(del);
   }
   return h("div", { class: "form" }, parts);
+}
+
+/* ---------- Comptes prestataires et annuaire (18/12/2026) ----------
+   Besoin : un traiteur, une salle, un photographe… crée son profil dans Bennoo ; une fois validé
+   par l'administrateur, il apparaît dans l'annuaire. L'organisateur ou le trésorier d'un événement
+   lui envoie une demande de devis ; le prestataire répond avec un montant, qui remplit le carnet.
+     pros/{uid}                 profil (le même compte Bennoo, rôle prestataire en plus)
+     quoteRequests/{rid}        demande de devis : seulement type, date, ville, nombre d'invités, message
+     admins/{uid}               administrateurs (créés à la main dans la console Firebase)
+   Le prestataire ne voit jamais le budget, les invités ni la famille. */
+const PRO_STATUS = { pending: "En attente de validation", approved: "Validé", rejected: "Refusé" };
+const REQUEST_STATUS = { sent: "Demande envoyée", answered: "Devis reçu", declined: "Décliné" };
+const REQUEST_CHIP = { sent: "chip-violet", answered: "chip-green", declined: "chip-muted" };
+
+const pros = (() => {
+  const col = () => db.collection("pros");
+  const reqs = () => db.collection("quoteRequests");
+  const now = () => firebase.firestore.FieldValue.serverTimestamp();
+  const me = () => auth.currentUser.uid;
+  const withId = (d) => ({ id: d.id, ...d.data() });
+  const byName = (a, b) => a.name.localeCompare(b.name, "fr");
+  let adminCache = null;
+  return {
+    async mine() { const d = await col().doc(me()).get(); return d.exists ? withId(d) : null; },
+    async get(uid) { const d = await col().doc(uid).get(); return d.exists ? withId(d) : null; },
+    async approved(category) {
+      let q = col().where("status", "==", "approved");
+      if (category) q = q.where("category", "==", category);
+      return (await q.get()).docs.map(withId).sort(byName);
+    },
+    async byStatus(status) { return (await col().where("status", "==", status).get()).docs.map(withId).sort(byName); },
+    async isAdmin() {
+      if (adminCache?.uid === me()) return adminCache.value;
+      const value = await db.collection("admins").doc(me()).get().then((d) => d.exists).catch(() => false);
+      adminCache = { uid: me(), value };
+      return value;
+    },
+    async saveMine(p, existing) {
+      const payload = { name: p.name, category: p.category, city: p.city, description: p.description || null,
+        phone: p.phone, email: p.email || null, priceFrom: p.priceFrom ?? null, updatedAt: now() };
+      if (!existing) return col().doc(me()).set({ ...payload, status: "pending", adminNote: null, createdAt: now() });
+      // Un profil refusé, une fois corrigé, repart en validation.
+      return col().doc(me()).update(existing.status === "rejected" ? { ...payload, status: "pending" } : payload);
+    },
+    removeMine() { return col().doc(me()).delete(); },
+    review(uid, status, adminNote) { return col().doc(uid).update({ status, adminNote: adminNote || null, updatedAt: now() }); },
+    async inbox() {
+      const s = await reqs().where("proId", "==", me()).get();
+      const order = { sent: 0, answered: 1, declined: 2 };
+      return s.docs.map(withId).sort((a, b) => order[a.status] - order[b.status] || (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+    },
+    async request(rid) { const d = await reqs().doc(rid).get(); return d.exists ? withId(d) : null; },
+    answer(rid, amount, message) { return reqs().doc(rid).update({ status: "answered", answerAmount: amount, answerMessage: message || null, updatedAt: now() }); },
+    decline(rid, message) { return reqs().doc(rid).update({ status: "declined", answerAmount: null, answerMessage: message || null, updatedAt: now() }); },
+    /** Demande de devis : en un seul lot, la demande et la ligne du carnet de l'événement. */
+    async sendRequest(ctx, pro, r) {
+      const { fid, eid, event } = ctx;
+      const profile = await data.getProfile().catch(() => null);
+      const reqRef = reqs().doc();
+      const vRef = db.collection("families").doc(fid).collection("events").doc(eid).collection("vendors").doc();
+      const batch = db.batch();
+      batch.set(vRef, { name: pro.name.slice(0, 120), category: pro.category, phone: pro.phone || null, email: pro.email || null,
+        quote: null, status: "contacted", notes: null, expenseId: null, proId: pro.id, requestId: reqRef.id,
+        createdBy: me(), createdAt: now(), updatedAt: now() });
+      batch.set(reqRef, { proId: pro.id, proName: pro.name, familyId: fid, eventId: eid, vendorId: vRef.id,
+        requesterUid: me(), requesterName: (profile?.displayName || auth.currentUser.displayName || "Organisateur").slice(0, 80),
+        eventType: event.type, eventDate: event.startsAt ? firebase.firestore.Timestamp.fromDate(event.startsAt) : null,
+        city: event.city || null, guests: r.guests ?? null, currency: event.currency, category: pro.category, message: r.message,
+        status: "sent", answerAmount: null, answerMessage: null, createdAt: now(), updatedAt: now() });
+      await batch.commit();
+      return vRef.id;
+    },
+  };
+})();
+
+const proLink = () => `${location.origin}${location.pathname}#/pro`;
+const shortText = (s, n = 90) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || "");
+
+/** Champs du profil prestataire, partagés par la création et la modification. */
+function proForm(existing, onSaved) {
+  const form = h("form", { class: "card form", novalidate: true },
+    field("Nom de votre activité", { name: "name", class: "input", required: true, maxlength: 80, value: existing?.name ?? "", placeholder: "Ex. Traiteur Chez Awa" }),
+    h("div", { class: "row-2" },
+      field("Catégorie", { name: "category", tag: "select", class: "input", options: Object.entries(EXPENSE_CATEGORIES).map(([k, [l]]) => [k, l]) }),
+      field("Ville", { name: "city", class: "input", required: true, maxlength: 80, value: existing?.city ?? "", placeholder: "Ex. Dakar" })),
+    field("Présentation (facultatif)", { name: "description", tag: "textarea", class: "input", rows: 4, maxlength: 1000, placeholder: "Ce que vous proposez, votre expérience, les zones où vous intervenez…" }),
+    h("div", { class: "row-2" },
+      field("Téléphone professionnel", { name: "phone", type: "tel", class: "input", required: true, value: existing?.phone ?? "", placeholder: "+221 77 123 45 67" }, "Visible par les organisateurs, pour vous appeler ou vous écrire sur WhatsApp."),
+      field("E-mail (facultatif)", { name: "email", type: "email", class: "input", maxlength: 120, value: existing?.email ?? "" })),
+    field("Prix de départ en FCFA (facultatif)", { name: "priceFrom", class: "input", inputmode: "numeric", value: existing?.priceFrom ? String(existing.priceFrom) : "", placeholder: "Ex. 500 000" }, "Indicatif : « à partir de ». Le vrai prix se donne dans chaque devis."),
+    h("button", { type: "submit", class: "btn btn-primary btn-block" }, existing ? (existing.status === "rejected" ? "Corriger et renvoyer en validation" : "Enregistrer") : "Envoyer mon profil en validation"));
+  form.elements.category.value = existing?.category ?? "CATERING";
+  form.querySelector("[name=description]").value = existing?.description ?? "";
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showFormError(form, null);
+    const v = values(form);
+    await withBusy(form.querySelector("button[type=submit]"), async () => {
+      try {
+        const name = v.name.replace(/\s+/g, " ").trim();
+        const city = v.city.replace(/\s+/g, " ").trim();
+        if (!name) throw new Error("Le nom de votre activité est obligatoire.");
+        if (!city) throw new Error("Indiquez votre ville.");
+        const phone = normalizePhone(v.phone);
+        if (!phone) throw new Error("Le téléphone professionnel est obligatoire.");
+        const email = v.email.trim();
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Adresse e-mail invalide.");
+        const priceFrom = parseAmount(v.priceFrom, "XOF") || null;
+        await pros.saveMine({ name, city, category: v.category, phone, email, priceFrom,
+          description: form.querySelector("[name=description]").value.trim() }, existing);
+        onSaved();
+      } catch (err) { showFormError(form, errMsg(err)); }
+    });
+  });
+  return form;
+}
+
+function proStatusCard(p) {
+  const text = {
+    pending: "Votre profil est en cours de vérification par l'équipe Bennoo. Il apparaîtra dans l'annuaire dès qu'il sera validé.",
+    approved: "Votre profil est visible dans l'annuaire Bennoo. Les organisateurs peuvent vous envoyer des demandes de devis.",
+    rejected: "Votre profil n'a pas été validé. Corrigez-le puis renvoyez-le en validation.",
+  }[p.status];
+  return h("section", { class: `card pro-status is-${p.status}` },
+    h("div", { class: "section-head" }, h("h2", {}, p.name), chip({ pending: "chip-gold", approved: "chip-green", rejected: "chip-muted" }[p.status], PRO_STATUS[p.status])),
+    h("p", { class: "muted small" }, text),
+    p.status === "rejected" && p.adminNote ? h("p", { class: "small" }, h("strong", {}, "Motif : "), p.adminNote) : null);
+}
+
+async function proSpaceScreen() {
+  const p = await pros.mine();
+  if (!p) {
+    const node = screen(header("Espace prestataire", "#/plus"),
+      h("section", { class: "card form" },
+        h("h2", {}, "Vous êtes prestataire ?"),
+        h("p", {}, "Traiteur, salle, décoration, tenues, photo, musique, transport… Créez votre profil : après vérification par l'équipe Bennoo, les familles qui organisent un événement vous trouvent dans l'annuaire et vous envoient leurs demandes de devis."),
+        h("p", { class: "muted small" }, "Une demande vous indique seulement le type d'événement, la date, la ville, le nombre d'invités et le message de l'organisateur. Vous répondez avec un montant ; aucun paiement ne passe par Bennoo.")),
+      proForm(null, () => { toast("Profil envoyé en validation"); reload(); }));
+    return { node, title: "Espace prestataire", nav: "more" };
+  }
+  const inbox = await pros.inbox().catch((err) => { console.error(err); return null; });
+  const waiting = inbox ? inbox.filter((r) => r.status === "sent").length : 0;
+  const list = inbox === null ? alertBox("Impossible de charger vos demandes.")
+    : inbox.length === 0 ? h("div", { class: "card empty" }, h("span", { class: "big-ico", "aria-hidden": "true" }, icon("mail")),
+        h("strong", {}, "Aucune demande de devis pour l'instant."),
+        h("span", {}, p.status === "approved" ? "Les demandes des organisateurs arriveront ici." : "Vous pourrez en recevoir dès que votre profil sera validé."))
+    : h("ul", { class: "list card-flat" }, inbox.map((r) => h("li", {}, h("a", { href: `#/pro/demande/${enc(r.id)}`, class: "item" },
+        h("span", { class: "ico", "aria-hidden": "true" }, eventIcon(r.eventType)),
+        h("span", { class: "grow" },
+          h("span", { class: "title" }, `${EVENT_TYPES[r.eventType] ?? "Événement"}${r.city ? ` à ${r.city}` : ""}`),
+          h("span", { class: "sub" }, [r.eventDate ? formatDate(r.eventDate.toDate()) : "Date à fixer", r.guests ? plural(r.guests, "invité") : null, r.requesterName].filter(Boolean).join(" • "))),
+        chip(REQUEST_CHIP[r.status], REQUEST_STATUS[r.status])))));
+  const node = screen(header("Espace prestataire", "#/plus"),
+    proStatusCard(p),
+    h("div", { class: "section-head" }, h("h2", {}, waiting ? `Demandes de devis (${waiting} à traiter)` : "Demandes de devis")),
+    list,
+    h("a", { href: "#/pro/profil", class: "btn btn-block" }, "Modifier mon profil"));
+  return { node, title: "Espace prestataire", nav: "more" };
+}
+
+async function proProfileScreen() {
+  const p = await pros.mine();
+  if (!p) { location.hash = "#/pro"; return null; }
+  const del = h("button", { type: "button", class: "btn btn-block danger-btn" }, "Supprimer mon profil prestataire");
+  del.addEventListener("click", () => withBusy(del, async () => {
+    if (!confirm("Supprimer votre profil prestataire ? Vous disparaîtrez de l'annuaire. Votre compte Bennoo reste.")) return;
+    try { await pros.removeMine(); toast("Profil prestataire supprimé"); location.hash = "#/plus"; } catch (err) { toast(errMsg(err)); }
+  }));
+  const node = screen(header("Mon profil prestataire", "#/pro"),
+    p.status === "approved" ? h("p", { class: "muted small" }, "Vos modifications sont visibles tout de suite dans l'annuaire.") : null,
+    proForm(p, () => { toast(p.status === "rejected" ? "Profil renvoyé en validation" : "Profil enregistré"); location.hash = "#/pro"; }),
+    del);
+  return { node, title: "Mon profil prestataire", nav: "more" };
+}
+
+async function proRequestScreen(rid) {
+  const r = await pros.request(rid);
+  if (!r || r.proId !== auth.currentUser.uid) return notFoundScreen();
+  const facts = h("dl", { class: "facts" },
+    h("dt", {}, "Événement"), h("dd", {}, EVENT_TYPES[r.eventType] ?? "Événement"),
+    h("dt", {}, "Date"), h("dd", {}, r.eventDate ? formatDate(r.eventDate.toDate()) : "À fixer"),
+    h("dt", {}, "Ville"), h("dd", {}, r.city || "Non précisée"),
+    h("dt", {}, "Invités"), h("dd", {}, r.guests ? String(r.guests) : "Non précisé"),
+    h("dt", {}, "Demandé par"), h("dd", {}, r.requesterName));
+  const parts = [header("Demande de devis", "#/pro"),
+    h("section", { class: "card" }, facts, h("h2", {}, "Message"), h("p", { class: "pre" }, r.message))];
+  if (r.status === "sent") {
+    const form = h("form", { class: "card form", novalidate: true },
+      h("h2", {}, "Votre réponse"),
+      field(`Montant du devis (${CURRENCIES[r.currency]})`, { name: "amount", class: "input", inputmode: "decimal", placeholder: "Ex. 1 500 000" }),
+      field("Message (facultatif)", { name: "message", tag: "textarea", class: "input", rows: 4, maxlength: 1000, placeholder: "Ce que comprend votre devis, l'acompte, vos disponibilités…" }),
+      h("button", { type: "submit", class: "btn btn-primary btn-block" }, "Envoyer mon devis"));
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showFormError(form, null);
+      await withBusy(form.querySelector("button[type=submit]"), async () => {
+        try {
+          const amount = requiredAmount(form.elements.amount.value, r.currency);
+          await pros.answer(rid, amount, form.querySelector("[name=message]").value.trim());
+          toast("Devis envoyé"); location.hash = "#/pro";
+        } catch (err) { showFormError(form, errMsg(err)); }
+      });
+    });
+    const no = h("button", { type: "button", class: "btn btn-block" }, "Je ne suis pas disponible");
+    no.addEventListener("click", () => withBusy(no, async () => {
+      if (!confirm("Décliner cette demande ? L'organisateur verra que vous n'êtes pas disponible.")) return;
+      try { await pros.decline(rid, form.querySelector("[name=message]").value.trim()); toast("Demande déclinée"); location.hash = "#/pro"; } catch (err) { toast(errMsg(err)); }
+    }));
+    parts.push(form, no);
+  } else {
+    parts.push(h("section", { class: "card" },
+      h("div", { class: "section-head" }, h("h2", {}, "Votre réponse"), chip(REQUEST_CHIP[r.status], REQUEST_STATUS[r.status])),
+      r.answerAmount ? h("p", {}, h("strong", {}, formatAmount(r.answerAmount, r.currency))) : null,
+      r.answerMessage ? h("p", { class: "pre" }, r.answerMessage) : null));
+  }
+  return { node: screen(...parts), title: "Demande de devis", nav: "more" };
+}
+
+/* ----- Annuaire, depuis Budget > Prestataires d'un événement (organisateur et trésorier) ----- */
+function proCard(p, href) {
+  return h("li", {}, h("a", { href, class: "item pro-item" },
+    h("span", { class: "cat-ico", "aria-hidden": "true" }, icon(EXPENSE_CATEGORIES[p.category][1])),
+    h("span", { class: "grow" },
+      h("span", { class: "title" }, p.name),
+      h("span", { class: "sub" }, [EXPENSE_CATEGORIES[p.category][0], p.city].join(" • ")),
+      p.description ? h("span", { class: "sub" }, shortText(p.description)) : null),
+    p.priceFrom ? h("span", { class: "amount" }, h("span", { class: "muted small" }, "À partir de"), h("strong", {}, formatAmount(p.priceFrom, "XOF"))) : null));
+}
+
+async function directoryPanel(ctx, category) {
+  const { base } = ctx;
+  const cat = EXPENSE_CATEGORIES[category] ? category : null;
+  const list = await pros.approved(cat);
+  const chips = h("div", { class: "filters", role: "group", "aria-label": "Catégorie" },
+    h("a", { href: `${base}/budget/annuaire`, class: "filter", "aria-current": cat ? "false" : "true" }, "Toutes"),
+    Object.entries(EXPENSE_CATEGORIES).map(([k, [l]]) => h("a", { href: `${base}/budget/annuaire/${k}`, class: "filter", "aria-current": cat === k ? "true" : "false" }, l)));
+  return h("div", { class: "form" },
+    subHeader("Annuaire des prestataires", `${base}/budget/prestataires`),
+    h("p", { class: "muted small" }, "Prestataires inscrits sur Bennoo et vérifiés par l'équipe. Envoyez-leur une demande de devis : ils ne voient que le type d'événement, la date, la ville, le nombre d'invités et votre message."),
+    chips,
+    list.length ? h("ul", { class: "list card-flat" }, list.map((p) => proCard(p, `${base}/budget/pro/${enc(p.id)}`)))
+      : h("div", { class: "card empty" }, h("span", { class: "big-ico", "aria-hidden": "true" }, icon("handshake")),
+          h("strong", {}, cat ? "Aucun prestataire validé dans cette catégorie pour l'instant." : "Aucun prestataire validé pour l'instant."),
+          h("span", {}, "L'annuaire vient d'ouvrir. En attendant, ajoutez vos prestataires à la main dans le carnet.")));
+}
+
+async function proDetailPanel(ctx, proId) {
+  const { base, event } = ctx;
+  const back = `${base}/budget/annuaire`;
+  const p = await pros.get(proId).catch(() => null);
+  if (!p || p.status !== "approved") return h("div", { class: "form" }, subHeader("Prestataire", back), alertBox("Ce prestataire n'est plus dans l'annuaire."));
+  const already = (await vendors.list(ctx.fid, ctx.eid)).find((v) => v.proId === p.id);
+  const parts = [subHeader(p.name, back),
+    h("section", { class: "card" },
+      h("p", {}, h("strong", {}, EXPENSE_CATEGORIES[p.category][0]), ` • ${p.city}`),
+      p.priceFrom ? h("p", {}, `À partir de ${formatAmount(p.priceFrom, "XOF")}`) : null,
+      p.description ? h("p", { class: "pre" }, p.description) : null,
+      h("div", { class: "row-actions" },
+        h("a", { class: "btn btn-sm", href: `tel:${p.phone}` }, icon("sms"), "Appeler"),
+        h("a", { class: "btn btn-sm btn-whatsapp", href: `https://wa.me/${p.phone.replace("+", "")}`, target: "_blank", rel: "noopener" }, icon("whatsapp"), "WhatsApp"),
+        p.email ? h("a", { class: "btn btn-sm", href: `mailto:${p.email}` }, icon("mail"), "E-mail") : null))];
+  if (already) {
+    parts.push(h("div", { class: "card form" }, h("p", {}, "Ce prestataire est déjà dans votre carnet."),
+      h("a", { class: "btn btn-block", href: `${base}/budget/prestataire/${enc(already.id)}` }, "Voir dans le carnet")));
+    return h("div", { class: "form" }, parts);
+  }
+  const form = h("form", { class: "card form", novalidate: true },
+    h("h2", {}, "Demander un devis"),
+    h("p", { class: "muted small" }, `Le prestataire verra : ${EVENT_TYPES[event.type]}, ${event.startsAt ? formatDate(event.startsAt) : "date à fixer"}${event.city ? `, ${event.city}` : ""}, le nombre d'invités et votre message. Ni le budget, ni la liste des invités, ni votre famille.`),
+    field("Nombre d'invités (facultatif)", { name: "guests", class: "input", inputmode: "numeric", value: event.expectedGuests ? String(event.expectedGuests) : "" }),
+    field("Votre message", { name: "message", tag: "textarea", class: "input", rows: 5, maxlength: 1000, required: true, placeholder: "Ex. Bonjour, nous cherchons un traiteur pour un mariage : déjeuner pour 250 personnes, plats sénégalais, service compris. Pouvez-vous nous faire un devis ?" }),
+    h("button", { type: "submit", class: "btn btn-primary btn-block" }, "Envoyer la demande"));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showFormError(form, null);
+    await withBusy(form.querySelector("button[type=submit]"), async () => {
+      try {
+        const message = form.querySelector("[name=message]").value.trim();
+        if (!message) throw new Error("Écrivez votre demande au prestataire.");
+        const g = form.elements.guests.value.replace(/\s/g, "");
+        if (g && !/^\d{1,6}$/.test(g)) throw new Error("Nombre d'invités invalide.");
+        const vid = await pros.sendRequest(ctx, p, { message, guests: g ? Number(g) : null });
+        toast("Demande envoyée");
+        location.hash = `${base}/budget/prestataire/${enc(vid)}`;
+      } catch (err) { showFormError(form, errMsg(err)); }
+    });
+  });
+  parts.push(form);
+  return h("div", { class: "form" }, parts);
+}
+
+/** Dans le carnet : le devis reçu via Bennoo remplit la ligne (écrit par l'organisateur ou le trésorier). */
+async function syncVendorRequests(fid, eid, list) {
+  await Promise.all(list.filter((v) => v.requestId && v.status === "contacted").map(async (v) => {
+    const r = await pros.request(v.requestId).catch(() => null);
+    if (!r || r.status === "sent") return;
+    const patch = r.status === "answered" ? { quote: r.answerAmount, status: "quote" } : { status: "declined" };
+    await vendors.update(fid, eid, v.id, { ...v, ...patch }).then(() => Object.assign(v, patch)).catch((err) => console.warn(err));
+  }));
+}
+
+function requestBox(v, r) {
+  if (!r) return null;
+  const nudge = `Bonjour, je vous ai envoyé une demande de devis sur Bennoo. Vous pouvez y répondre ici : ${proLink()}`;
+  return h("section", { class: "card request-box" },
+    h("div", { class: "section-head" }, h("h2", {}, "Demande envoyée via Bennoo"), chip(REQUEST_CHIP[r.status], REQUEST_STATUS[r.status])),
+    h("p", { class: "muted small pre" }, r.message),
+    r.status !== "sent" && r.answerMessage ? h("p", { class: "pre" }, h("strong", {}, "Réponse : "), r.answerMessage) : null,
+    r.status === "sent" && v.phone ? h("a", { class: "btn btn-sm btn-whatsapp", href: `https://wa.me/${v.phone.replace("+", "")}?text=${encodeURIComponent(T(nudge))}`, target: "_blank", rel: "noopener" }, icon("whatsapp"), "Prévenir par WhatsApp") : null);
+}
+
+/* ----- Administration : validation des profils (comptes listés dans admins/) ----- */
+async function adminScreen() {
+  if (!(await pros.isAdmin())) return notFoundScreen();
+  const [pending, approved, rejected] = await Promise.all(["pending", "approved", "rejected"].map((s) => pros.byStatus(s)));
+  const row = (p) => {
+    const ok = h("button", { type: "button", class: "btn btn-sm btn-primary" }, "Valider");
+    const ko = h("button", { type: "button", class: "btn btn-sm" }, p.status === "approved" ? "Retirer de l'annuaire" : "Refuser");
+    ok.addEventListener("click", () => withBusy(ok, async () => { try { await pros.review(p.id, "approved", null); toast("Profil validé"); reload(); } catch (err) { toast(errMsg(err)); } }));
+    ko.addEventListener("click", () => withBusy(ko, async () => {
+      const note = prompt("Motif, visible par le prestataire (facultatif) :", p.adminNote ?? "");
+      if (note === null) return;
+      try { await pros.review(p.id, "rejected", note.trim().slice(0, 300)); toast("Profil refusé"); reload(); } catch (err) { toast(errMsg(err)); }
+    }));
+    return h("li", { class: "card admin-pro" },
+      h("div", { class: "section-head" }, h("strong", {}, p.name), chip({ pending: "chip-gold", approved: "chip-green", rejected: "chip-muted" }[p.status], PRO_STATUS[p.status])),
+      h("p", { class: "small" }, [EXPENSE_CATEGORIES[p.category][0], p.city, p.phone, p.email].filter(Boolean).join(" • ")),
+      p.description ? h("p", { class: "muted small pre" }, p.description) : null,
+      h("div", { class: "row-actions" }, p.status !== "approved" ? ok : null, p.status !== "rejected" ? ko : null));
+  };
+  const group = (title, list, empty) => [h("h2", {}, `${title} (${list.length})`), list.length ? h("ul", { class: "admin-list" }, list.map(row)) : h("p", { class: "muted small" }, empty)];
+  const node = screen(header("Validation des prestataires", "#/plus"),
+    h("p", { class: "muted small" }, "Vérifiez chaque profil (appel, WhatsApp, réseaux sociaux) avant de le valider : un profil validé apparaît dans l'annuaire de tous les organisateurs."),
+    ...group("À valider", pending, "Aucun profil en attente."),
+    ...group("Validés", approved, "Aucun profil validé."),
+    ...group("Refusés", rejected, "Aucun profil refusé."));
+  return { node, title: "Validation des prestataires", nav: "more" };
 }
 
 /* ---------- Souvenirs (06/11/2026) : album photos et livre d'or de l'événement, messages de la famille ----------
@@ -3556,6 +3903,9 @@ const HELP = {
   vendors: ["Les prestataires", [
     "Le carnet des prestataires contactés pour l'événement (traiteur, salle, photographe, décoration…), rangés par catégorie avec le montant de leur devis. Le moins cher de chaque catégorie est signalé.",
     "Quand vous retenez un prestataire, Bennoo crée la dépense correspondante, à payer, dans l'onglet Dépenses. Ce carnet n'est visible que par l'organisateur et le trésorier."]],
+  directory: ["L'annuaire des prestataires", [
+    "Les prestataires inscrits sur Bennoo, vérifiés par l'équipe avant d'apparaître ici. Filtrez par catégorie, appelez-les ou écrivez-leur sur WhatsApp.",
+    "« Demander un devis » leur envoie le type d'événement, la date, la ville, le nombre d'invités et votre message, rien d'autre. Leur réponse remplit automatiquement votre carnet."]],
   vendor: ["Un prestataire", [
     "Son nom, sa catégorie, le montant de son devis, ses coordonnées et vos notes (ce que comprend le devis, l'acompte demandé…). Les boutons Appeler, WhatsApp et E-mail ouvrent directement la conversation.",
     "« Retenir ce prestataire » le marque comme choisi et ajoute la dépense au budget. Supprimer un prestataire ne supprime pas la dépense déjà créée."]],
@@ -3586,7 +3936,7 @@ function helpKeyFor(path) {
     if (!t) return "overview";
     if (t === "taches") return sub === "calendrier" ? "calendar" : sub === "kanban" ? "kanban" : sub === "etapes" ? "roadmap" : sub === "nouvelle" ? "task-new" : "tasks";
     if (t === "tache") return "task";
-    if (t === "budget") return sub === "contributions" ? "budget-contributions" : sub === "prestataires" ? "vendors" : sub === "prestataire" ? "vendor" : sub === "depense" ? "expense" : ["contribuer", "contribution"].includes(sub) ? "contribution" : sub === "don-recu" ? "gift" : "budget-expenses";
+    if (t === "budget") return sub === "contributions" ? "budget-contributions" : sub === "prestataires" ? "vendors" : ["annuaire", "pro"].includes(sub) ? "directory" : sub === "prestataire" ? "vendor" : sub === "depense" ? "expense" : ["contribuer", "contribution"].includes(sub) ? "contribution" : sub === "don-recu" ? "gift" : "budget-expenses";
     if (t === "invites") return sub === "carton" ? "card" : sub === "partager" ? "share" : "guests";
     if (t === "participants") return "participants";
     if (t === "souvenirs") return sub === "messages" ? "event-messages" : sub === "photo" ? null : "album";
@@ -3847,6 +4197,7 @@ async function deleteAccount(plan, onStep) {
     else await ref.update({ displayName: DELETED_NAME }); // seul membre : la famille reste vide
   }
   onStep("Profil…");
+  await db.collection("pros").doc(me).delete().catch(() => {});
   await db.collection("users").doc(me).delete();
   onStep("Compte de connexion…");
   await auth.currentUser.delete();
@@ -4103,7 +4454,7 @@ function photoEmpty(key, title, text, action = null) {
 
 // ─── 13. Paramètres et profil ─────────────────────────────────────────────
 async function settingsScreen() {
-  const profile = await data.getProfile();
+  const [profile, myPro, admin] = await Promise.all([data.getProfile(), pros.mine().catch(() => null), pros.isAdmin()]);
   const name = profile?.displayName ?? auth.currentUser.displayName ?? "";
   const out = h("button", { type: "button", class: "item link-row danger" }, h("span", { class: "ico", "aria-hidden": "true" }, icon("logout")), h("span", { class: "grow" }, h("span", { class: "title danger" }, "Se déconnecter")));
   out.addEventListener("click", async () => { await signOut(auth); location.hash = "#/"; });
@@ -4116,6 +4467,8 @@ async function settingsScreen() {
       row("#/bienvenue", "book", "Guide de Bennoo", "À quoi sert Bennoo et comment s'en servir"),
       row("#/profil", "user", "Mon profil", "Nom et téléphone"),
       row("#/familles", "users", "Familles et permissions", "Membres, rôles, invitations"),
+      row("#/pro", "store", "Espace prestataire", myPro ? `${myPro.name} • ${PRO_STATUS[myPro.status]}` : "Vous êtes traiteur, photographe… ? Recevez des demandes de devis"),
+      admin ? row("#/admin", "shield", "Validation des prestataires", "Réservé à l'administrateur") : null,
       row("#/installer", "install", "Installer l'application", isInstalled() ? "Déjà installée sur cet appareil" : "Icône Bennoo sur l'écran d'accueil"),
       row("#/conditions/confidentialite", "lock", "Confidentialité", "Ce que voient les autres, vos droits"),
       row("#/conditions/cgu", "file", "Conditions d'utilisation et mentions légales", null),
@@ -4289,6 +4642,10 @@ async function route() {
   if (head === "budget") return render(myBudgetScreen());
   if (head === "plus") return render(settingsScreen());
   if (head === "profil") return render(profileScreen());
+  if (head === "pro" && a === "profil") return render(proProfileScreen());
+  if (head === "pro" && a === "demande" && b) return render(proRequestScreen(b));
+  if (head === "pro") return render(proSpaceScreen());
+  if (head === "admin") return render(adminScreen());
   if (head === "supprimer-compte") return render(deleteAccountScreen());
   return render(notFoundScreen());
 }

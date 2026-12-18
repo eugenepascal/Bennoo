@@ -263,6 +263,26 @@ Carnet des prestataires contactés (traiteur, salle, photographe…) et de leurs
   respectives ; si l'une est refusée, aucune n'est faite.
 - Supprimer un prestataire ne supprime pas la dépense déjà créée.
 
+### 6.9 ter Comptes prestataires, annuaire et demandes de devis (ajouté le 18/12/2026)
+
+Trois collections **à la racine** (hors des familles) :
+
+| Collection | Contenu | Qui lit | Qui écrit |
+|---|---|---|---|
+| `admins/{uid}` | administrateurs de Bennoo | la personne elle-même | **personne depuis l'application** : à créer à la main dans la console Firebase |
+| `pros/{uid}` | profil prestataire (nom, catégorie, ville, présentation, téléphone, e-mail, prix de départ, statut, motif de refus) | le propriétaire ; tout compte vérifié si `approved` ; l'administrateur | le propriétaire (création en `pending`, modification sans toucher au statut, sauf `rejected` → `pending`) ; l'administrateur (seulement `status` et `adminNote`) |
+| `quoteRequests/{rid}` | demande de devis : type d'événement, date, ville, nombre d'invités, message ; puis la réponse | le prestataire concerné, le demandeur, l'organisateur et le trésorier de l'événement | création : organisateur ou trésorier de l'événement, vers un prestataire `approved`, dans le même lot que la ligne du carnet ; réponse : le prestataire, une seule fois (`sent` → `answered` avec montant > 0, ou `declined`) |
+
+- Le prestataire **ne voit jamais** le budget, les invités, les participants ni la famille : la
+  demande ne recopie que les champs ci-dessus.
+- La ligne du carnet (`vendors`) garde `proId` et `requestId`. Quand l'organisateur ou le trésorier
+  ouvre le carnet, l'application recopie le devis reçu dans la ligne (le prestataire, lui, ne peut
+  pas écrire dans l'événement).
+- La boîte de réception du prestataire est la requête `where("proId", "==", uid)` ; l'annuaire,
+  `where("status", "==", "approved")` (+ catégorie). Aucun index composite n'est nécessaire.
+- Supprimer son compte supprime aussi son profil prestataire ; les demandes déjà reçues restent
+  chez les organisateurs (avec le nom recopié).
+
 ### 6.10 Contributions — `…/events/{eid}/contributions/{cid}`
 
 C'est la partie la plus délicate, à cause de **l'anonymat** et de la règle « **pas de paiement

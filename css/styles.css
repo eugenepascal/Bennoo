@@ -245,7 +245,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .chip-red { background: var(--red-bg); color: var(--red); }
 .filters { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: none; }
 .filter { flex: none; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; color: var(--muted); font-weight: 700; font-size: .85rem; cursor: pointer; }
-.filter[aria-pressed="true"] { background: var(--violet-700); border-color: var(--violet-700); color: #fff; }
+.filter[aria-pressed="true"], .filter[aria-current="true"] { background: var(--violet-700); border-color: var(--violet-700); color: #fff; }
 .task { padding: 12px; }
 .task a.grow { text-decoration: none; color: inherit; }
 .task-check { width: 24px; height: 24px; accent-color: var(--green); flex: none; cursor: pointer; }
@@ -849,3 +849,15 @@ html[lang="en"] .inv-message { quotes: "\201C" "\201D"; }
 .best-quote { margin-left: 8px; font-size: .7rem; vertical-align: middle; }
 .vendor-chosen { border-left: 4px solid var(--green); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 @media (min-width: 1200px) { .with-nav .vendor-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; } }
+
+/* ═══ Comptes prestataires et annuaire (18/12/2026) ═══ */
+a.filter { display: inline-flex; align-items: center; text-decoration: none; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pro-status.is-approved { border-left: 4px solid var(--green); }
+.pro-status.is-pending { border-left: 4px solid var(--gold-500, #d99a1e); }
+.pro-status.is-rejected { border-left: 4px solid var(--muted); }
+.pro-item .cat-ico { flex: none; }
+.pro-item .amount { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+.request-box { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.admin-list { list-style: none; padding: 0; margin: 0 0 18px; display: flex; flex-direction: column; gap: 12px; }
+.admin-pro { display: flex; flex-direction: column; gap: 6px; }

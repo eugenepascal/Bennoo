@@ -87,6 +87,75 @@ service cloud.firestore {
       allow list: if false;
     }
 
+    // ─── Administrateurs (18/12/2026) ────────────────────────────────────────
+    // Créés à la main dans la console Firebase (document admins/{uid}, contenu libre).
+    // Personne ne peut s'ajouter soi-même depuis l'application.
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(me())); }
+    match /admins/{uid} {
+      allow get: if signedIn() && me() == uid;
+      allow list, write: if false;
+    }
+
+    // ─── Prestataires : profils publics (18/12/2026) ────────────────────────
+    // Le document porte l'uid de son propriétaire. Créé « pending » ; seul l'administrateur
+    // le passe « approved » (visible dans l'annuaire) ou « rejected ». Un profil refusé,
+    // corrigé par son propriétaire, peut repartir en « pending ».
+    function proPath(uid) { return /databases/$(database)/documents/pros/$(uid); }
+    match /pros/{uid} {
+      function validPro() {
+        return data().keys().hasOnly(['name', 'category', 'city', 'description', 'phone', 'email', 'priceFrom', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+          && text(data().name, 1, 80)
+          && data().category in ['VENUE', 'CATERING', 'DECOR', 'OUTFITS', 'PHOTO', 'MUSIC', 'TRANSPORT', 'GIFTS', 'OTHER']
+          && text(data().city, 1, 80) && optText(data().description, 1000)
+          && data().phone is string && data().phone.matches('^\\+[1-9][0-9]{6,14}$')
+          && optText(data().email, 120)
+          && (data().priceFrom == null || money(data().priceFrom))
+          && data().status in ['pending', 'approved', 'rejected'] && optText(data().adminNote, 300)
+          && data().updatedAt == request.time;
+      }
+      allow read: if verified() && (me() == uid || resource.data.status == 'approved' || isAdmin());
+      allow create: if verified() && me() == uid && validPro() && data().status == 'pending'
+        && data().adminNote == null && data().createdAt == request.time;
+      allow update: if verified() && validPro() && data().createdAt == resource.data.createdAt && (
+          (me() == uid && data().adminNote == resource.data.adminNote
+            && (data().status == resource.data.status || (resource.data.status == 'rejected' && data().status == 'pending')))
+          || (isAdmin() && changed().hasOnly(['status', 'adminNote', 'updatedAt'])));
+      allow delete: if verified() && (me() == uid || isAdmin());
+    }
+
+    // ─── Demandes de devis (18/12/2026) ─────────────────────────────────────
+    // Envoyée par l'organisateur ou le trésorier d'un événement à un prestataire validé,
+    // dans le même lot que la ligne du carnet (vendors/{vendorId}). Ne contient que le type,
+    // la date, la ville, le nombre d'invités et le message : ni budget, ni invités, ni famille.
+    // Le prestataire répond une fois (devis ou refus) ; rien d'autre n'est modifiable.
+    match /quoteRequests/{rid} {
+      function validRequest() {
+        return data().keys().hasOnly(['proId', 'proName', 'familyId', 'eventId', 'vendorId', 'requesterUid', 'requesterName',
+            'eventType', 'eventDate', 'city', 'guests', 'currency', 'category', 'message', 'status', 'answerAmount', 'answerMessage', 'createdAt', 'updatedAt'])
+          && text(data().proName, 1, 80) && text(data().requesterName, 1, 80)
+          && data().eventType in eventTypes() && optDate(data().eventDate) && optText(data().city, 120)
+          && (data().guests == null || (data().guests is int && data().guests >= 0 && data().guests <= 100000))
+          && data().currency in ['XOF', 'EUR']
+          && data().category in ['VENUE', 'CATERING', 'DECOR', 'OUTFITS', 'PHOTO', 'MUSIC', 'TRANSPORT', 'GIFTS', 'OTHER']
+          && text(data().message, 1, 1000) && optText(data().answerMessage, 1000)
+          && data().updatedAt == request.time;
+      }
+      allow get: if verified() && (resource.data.proId == me() || resource.data.requesterUid == me()
+        || isManager(resource.data.familyId, resource.data.eventId));
+      // Boîte de réception du prestataire : requête where('proId', '==', uid).
+      allow list: if verified() && resource.data.proId == me();
+      allow create: if verified() && validRequest() && data().requesterUid == me()
+        && isManager(data().familyId, data().eventId)
+        && get(proPath(data().proId)).data.status == 'approved'
+        && existsAfter(/databases/$(database)/documents/families/$(data().familyId)/events/$(data().eventId)/vendors/$(data().vendorId))
+        && data().status == 'sent' && data().answerAmount == null && data().answerMessage == null
+        && data().createdAt == request.time;
+      allow update: if verified() && validRequest() && resource.data.proId == me() && resource.data.status == 'sent'
+        && changed().hasOnly(['status', 'answerAmount', 'answerMessage', 'updatedAt'])
+        && ((data().status == 'answered' && money(data().answerAmount)) || (data().status == 'declined' && data().answerAmount == null));
+      allow delete: if verified() && (resource.data.requesterUid == me() || isManager(resource.data.familyId, resource.data.eventId));
+    }
+
     // ─── Familles ────────────────────────────────────────────────────────────
     match /families/{fid} {
       function validFamily() {
@@ -282,7 +351,7 @@ service cloud.firestore {
         // dans le même lot et enregistre son id dans expenseId.
         match /vendors/{vid} {
           function validVendor() {
-            return data().keys().hasOnly(['name', 'category', 'phone', 'email', 'quote', 'status', 'notes', 'expenseId', 'createdBy', 'createdAt', 'updatedAt'])
+            return data().keys().hasOnly(['name', 'category', 'phone', 'email', 'quote', 'status', 'notes', 'expenseId', 'proId', 'requestId', 'createdBy', 'createdAt', 'updatedAt'])
               && text(data().name, 1, 120)
               && data().category in ['VENUE', 'CATERING', 'DECOR', 'OUTFITS', 'PHOTO', 'MUSIC', 'TRANSPORT', 'GIFTS', 'OTHER']
               && (data().phone == null || (data().phone is string && data().phone.matches('^\\+[1-9][0-9]{6,14}$')))
@@ -291,6 +360,8 @@ service cloud.firestore {
               && data().status in ['contacted', 'quote', 'chosen', 'declined']
               && optText(data().notes, 500)
               && (data().expenseId == null || text(data().expenseId, 1, 64))
+              && (data().get('proId', null) == null || text(data().get('proId', null), 1, 128))
+              && (data().get('requestId', null) == null || text(data().get('requestId', null), 1, 64))
               && data().updatedAt == request.time;
           }
           allow read: if verified() && isManager(fid, eid);

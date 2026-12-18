@@ -2,6 +2,15 @@
    Clé : le texte français exact affiché par l'application ; valeur : sa traduction.
    Un texte absent reste en français. Généré puis relu à la main ; voir js/i18n.js. */
 BennooI18n.add("wo", {
+ "Espace prestataire": "Bérébu ku liggéey",
+ "Demandes de devis": "Laaj devis yi",
+ "Annuaire des prestataires": "Limu ñiy liggéey",
+ "Demander un devis": "Laaj devis",
+ "Envoyer la demande": "Yónne laaj bi",
+ "Valider": "Nangu",
+ "Refuser": "Bañ",
+ "Envoyer mon devis": "Yónne sama devis",
+ "Je ne suis pas disponible": "Manuma am jot",
  "Prestataires": "Ñiy liggéey",
  "Contacté": "Woo nañu ko",
  "Devis reçu": "Devis bi agsi na",
