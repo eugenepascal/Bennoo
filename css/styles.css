@@ -838,3 +838,5 @@ html[lang="en"] .inv-message { quotes: "\201C" "\201D"; }
   .with-nav .screen .btn-block { max-width: 480px; margin-left: auto; margin-right: auto; }
   .with-nav .wizard-foot .btn-block, .with-nav .invitation .btn-block { max-width: none; }
 }
+/* Tablette (600 à 899 px) : toute la largeur aussi, plutôt qu'une colonne de 520 px */
+@media (min-width: 600px) and (max-width: 899px) { .screen { max-width: none; padding-left: 28px; padding-right: 28px; } }
