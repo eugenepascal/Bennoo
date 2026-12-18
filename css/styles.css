@@ -70,7 +70,8 @@ img { max-width: 100%; display: block; }
   .tabbar .brand-side img { width: 40px; height: 40px; }
   .tabbar a:not(.brand-side) { flex: 0 0 auto; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 11px 14px; border-radius: 12px; color: #ddd6fe; font-size: .95rem; }
   .tabbar a[aria-current="page"] { background: rgba(255,255,255,.14); color: #fff; }
-  .with-nav .screen { margin-left: calc(230px + max(0px, (100vw - 230px - 760px) / 2)); max-width: 760px; padding-bottom: 32px; }
+  /* Pleine page sur ordinateur (18/12/2026) : l'écran occupe toute la largeur à droite de la barre. */
+  .with-nav .screen { margin-left: calc(230px + 24px); margin-right: 24px; max-width: none; padding-bottom: 32px; }
 }
 
 /* ─── Boutons et champs ──────────────────────────────────────────────────── */
@@ -311,8 +312,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .home-grid { display: grid; gap: 18px; }
 .home-main { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 @media (min-width: 1200px) {
-  .with-nav .screen:has(.home-grid) { max-width: 1080px; }
-  .home-grid { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+  .home-grid { grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
 }
 .spotlight { padding: 0; overflow: hidden; }
 .spotlight > .form { padding: 16px; }
@@ -807,3 +807,22 @@ html[lang="en"] .inv-message { quotes: "\201C" "\201D"; }
 }
 @keyframes invRise { from { opacity: 0; transform: translateY(26px) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes invSeal { from { opacity: 0; transform: scale(.4) rotate(-20deg); } to { opacity: 1; transform: none; } }
+
+/* ═══ Pleine page sur ordinateur (18/12/2026) ═══════════════════════════════
+   L'écran prend toute la largeur ; le contenu s'organise en colonnes là où
+   c'est utile, et les formulaires gardent une largeur de lecture confortable. */
+.overview { display: grid; gap: 18px; }
+.ov-main, .ov-side { min-width: 0; }
+@media (min-width: 1200px) {
+  .overview { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); align-items: start; }
+  .ov-side { position: sticky; top: 18px; }
+}
+@media (min-width: 900px) {
+  /* Formulaires : centrés, à largeur de lecture */
+  .with-nav .screen > form.card, .with-nav .screen > .form > form.card:only-child { max-width: 760px; width: 100%; margin-left: auto; margin-right: auto; }
+  /* Albums et souvenirs plus généreux */
+  .with-nav .album-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+}
+@media (min-width: 1400px) {
+  .with-nav .screen { padding-left: 36px; padding-right: 36px; }
+}

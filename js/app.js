@@ -1788,7 +1788,10 @@ async function eventOverview(ctx) {
   const invitation = await orga.getInvitation(fid, eid).catch(() => null);
   const programme = await programmeSection(ctx);
 
-  return h("div", { class: "form" },
+  // Sur ordinateur, deux colonnes : le suivi (compte à rebours, chiffres, tâches, programme, informations)
+  // et, à droite, ce qui se partage (étapes franchies, « Save the date », souvenirs). Sur téléphone : une colonne.
+  return h("div", { class: "overview" },
+    h("div", { class: "ov-main form" },
     liveCountdown(event),
     h("div", { class: `kpis${event.startsAt ? " one" : ""}` },
       // Avec une date, le compte à rebours au-dessus remplace la carte « J-n ».
@@ -1805,8 +1808,6 @@ async function eventOverview(ctx) {
       next.length ? h("ul", { class: "list" }, next.map((t) => taskItem(ctx, t, tasks))) :
         h("p", { class: "muted small" }, tasks.length ? "Toutes les tâches sont terminées. Bravo !" : "Aucune tâche. Ouvrez l'onglet Tâches pour commencer.")),
     programme,
-    milestones(event, tasks, summary, Boolean(invitation)),
-    saveTheDateCard(ctx, invitation),
     h("section", { class: "card" }, h("div", { class: "section-head" }, h("h2", {}, "Informations"),
       isOrganizer ? h("span", { class: "row-actions" }, archiveButton(ctx), h("a", { href: `${base}/modifier`, class: "btn btn-sm" }, "Modifier")) : null),
     h("dl", { class: "facts" },
@@ -1815,8 +1816,11 @@ async function eventOverview(ctx) {
       h("dt", {}, "Famille"), h("dd", {}, family.name),
       h("dt", {}, "Invités prévus"), h("dd", {}, event.expectedGuests ?? "—")),
     event.description ? h("p", { class: "muted" }, event.description) : null,
-    event.venue || event.city ? mapBlock(() => [event.venue, event.city]) : null),
-    souvenirsTeaser(ctx),
+    event.venue || event.city ? mapBlock(() => [event.venue, event.city]) : null)),
+    h("div", { class: "ov-side form" },
+      milestones(event, tasks, summary, Boolean(invitation)),
+      saveTheDateCard(ctx, invitation),
+      souvenirsTeaser(ctx)),
   );
 }
 
